@@ -26,3 +26,25 @@ context.temporalRows=[{beta:1,D:2},{beta:3,D:4}];
 const temporal=run("temporalSummary(temporalRows,'beta')");
 assert.equal(temporal.mean,2);assert.equal(temporal.sd,1);
 console.log('PASS: native 64/128, patch count, fit frequency, spatial centers, temporal aggregation');
+
+// Full-frame metrics are independent of the ROI and patch grid.
+{
+ const frame={width:320,height:256};
+ const mask=new Uint8Array(frame.width*frame.height);
+ const measure=()=>context.hairMetrics({frame,hairMask:{w:320,h:256,mask}});
+ assert.deepEqual({...measure()},{
+  hair_area_px2:null,hair_area_ratio_pct:null,hair_width_px:null,hair_width_ratio_pct:null,
+  image_width_px:320,image_height_px:256
+ });
+ for(let y=0;y<200;y++)mask.fill(1,y*320+96,y*320+196);
+ assert.deepEqual({...measure()},{
+  hair_area_px2:20000,hair_area_ratio_pct:24.4140625,hair_width_px:100,hair_width_ratio_pct:31.25,
+  image_width_px:320,image_height_px:256
+ });
+ mask[0]=1;
+ assert.equal(measure().hair_width_px,196);
+ assert.equal(measure().hair_area_px2,20001);
+ mask.fill(0,1);
+ assert.equal(measure().hair_width_px,1);
+ console.log('PASS: empty, rectangle, disconnected and single-pixel masks');
+}
