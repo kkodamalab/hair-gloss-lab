@@ -2,7 +2,27 @@
 // Three ROI modes. No zero-filled mask is passed to the standard square-ROI PSD/DBC.
 // Whole-hair mode is explicitly exploratory; masked spectral and DBC estimators are not standard.
 function modeCanvas(frame,r,n){const c=canvas(n,n);c.getContext('2d').drawImage(frame,r.x,r.y,r.w,r.h,0,0,n,n);const im=mono(c);return {c,v:Float64Array.from({length:n*n},(_,j)=>im.data[j*4]/255)}}
-function maskBounds(h){let {mask,w,h:height}=h,minX=w,minY=height,maxX=-1,maxY=-1,area=0;for(let y=0;y<height;y++)for(let x=0;x<w;x++)if(mask[y*w+x]){area++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}if(!area)throw Error('毛髪マスクが空です');return {x:minX,y:minY,w:maxX-minX+1,h:maxY-minY+1,area}}
+function findMaskBounds(h){let {mask,w,h:height}=h,minX=w,minY=height,maxX=-1,maxY=-1,area=0;for(let y=0;y<height;y++)for(let x=0;x<w;x++)if(mask[y*w+x]){area++;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}if(!area)return null;return {x:minX,y:minY,w:maxX-minX+1,h:maxY-minY+1,area}}
+function maskBounds(mask){
+ const bounds=findMaskBounds(mask);
+ if(!bounds)throw Error('毛髪マスクが空です');
+ return bounds;
+}
+
+// Measure the full frame before ROI cropping, patch selection or resampling.
+function hairMetrics({frame,hairMask}){
+ const bounds=hairMask && findMaskBounds(hairMask);
+ const width=frame?.width, height=frame?.height;
+ return {
+  hair_area_px2:bounds?.area ?? null,
+  hair_area_ratio_pct:bounds ? 100*bounds.area/(width*height) : null,
+  hair_width_px:bounds?.w ?? null,
+  hair_width_ratio_pct:bounds ? 100*bounds.w/width : null,
+  image_width_px:width ?? null,
+  image_height_px:height ?? null
+ };
+}
+
 function allHairPixels(frame,h){const d=frame.getContext('2d').getImageData(0,0,h.w,h.h).data,vals=[];for(let i=0;i<h.mask.length;i++)if(h.mask[i])vals.push(Math.round(.2126*d[4*i]+.7152*d[4*i+1]+.0722*d[4*i+2])/255);const m=vals.reduce((a,b)=>a+b,0)/vals.length;return {mean:m,sd:Math.sqrt(vals.reduce((a,b)=>a+(b-m)**2,0)/vals.length),count:vals.length}}
 function interiorPatches(h,side,step){const {mask,w,h:height}=h;const prefix=new Uint32Array((w+1)*(height+1));for(let y=0;y<height;y++)for(let x=0;x<w;x++)prefix[(y+1)*(w+1)+x+1]=mask[y*w+x]+prefix[y*(w+1)+x+1]+prefix[(y+1)*(w+1)+x]-prefix[y*(w+1)+x];const patches=[];for(let y=0;y+side<=height;y+=step)for(let x=0;x+side<=w;x+=step){let a=y*(w+1)+x,b=y*(w+1)+x+side,c=(y+side)*(w+1)+x,d=(y+side)*(w+1)+x+side;if(prefix[d]-prefix[b]-prefix[c]+prefix[a]===side*side)patches.push({x,y,w:side,h:side})}return patches}
 function stats(arr){if(!arr.length)return {mean:null,sd:null};const mean=arr.reduce((a,b)=>a+b,0)/arr.length;return {mean,sd:Math.sqrt(arr.reduce((a,b)=>a+(b-mean)**2,0)/arr.length)}}
