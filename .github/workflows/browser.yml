@@ -1,0 +1,28 @@
+name: Frame review in Chromium
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+      - name: Review synthetic frames on the PR
+        if: github.event_name == 'pull_request'
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+        run: |
+          python -m http.server 8092 --bind 127.0.0.1 &
+          python -u tests/browser_series.py http://127.0.0.1:8092/
+      - name: Verify public GitHub Pages deployment
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+        run: python -u tests/browser_series.py https://kkodamalab.github.io/hair-gloss-lab/

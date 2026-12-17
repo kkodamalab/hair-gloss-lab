@@ -1,0 +1,23 @@
+#series input[type=number]{width:80px}
+#series button,#editor button{margin:3px;padding:8px 10px}
+#series button:hover:not(:disabled){background:#305e94}
+#seriesMessage{color:#88eada;position:sticky;top:0;background:#17263b;z-index:2}
+#frames{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+#frames button{border:2px solid transparent;background:#0d1a2b;text-align:left;line-height:1.6}
+#frames .selected{border-color:#66e8d2}
+#frames canvas{margin:6px 0;touch-action:auto}
+#frames span{display:block;color:#a8bad0}
+#frames .warning,#frameState{color:#ffd27d}
+#frames .done{color:#76d6cf}
+#editor{padding:12px;background:#0d1a2b;border-radius:10px}
+#editor:fullscreen{overflow:auto}
+#workspace{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;margin:10px 0}
+#viewport{overflow:auto;max-height:78vh;background:#080e17;align-self:start}
+#surface{max-width:none;height:auto;cursor:crosshair;border-radius:0}
+.tools{background:#17263b;padding:12px;border-radius:8px;max-height:75vh;overflow:auto}
+.tools h4{color:#81d8ff;margin:10px 0}
+.tools label{display:flex;justify-content:space-between;margin:6px 0}
+#temporalPlot{cursor:pointer;touch-action:auto}
+#seriesSource,#position{overflow-wrap:anywhere}
+@media(max-width:1050px){#frames{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){#frames{grid-template-columns:repeat(2,minmax(0,1fr))}#workspace{grid-template-columns:1fr}.tools{max-height:none}#series{padding:10px}}
