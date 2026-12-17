@@ -371,6 +371,16 @@ const timeline=(()=>{
   plot();if(!editor.hidden)sync();
  }));
  const graph=$('temporalPlot');
+ const metricLabels={beta:'PSD β',D:'DBC D',hair_area_px2:'毛髪面積（px²）',hair_area_ratio_pct:'毛髪面積率（%）',hair_width_px:'毛髪横幅（px）',hair_width_ratio_pct:'毛髪横幅率（%）',...lightLabels};
+ const metricLabel=document.createElement('label');
+ metricLabel.textContent='時系列グラフの指標 ';
+ const metricSelect=document.createElement('select');
+ metricSelect.id='seriesMetric';
+ for(const [value,label] of [['both','PSD β / DBC D'],...Object.entries(metricLabels)]){
+  const option=document.createElement('option');option.value=value;option.textContent=label;metricSelect.append(option);
+ }
+ metricLabel.append(metricSelect);graph.before(metricLabel);
+ metricSelect.onchange=()=>plot();
  let hits=[];
  function plot(){
   const c=graph.getContext('2d'),key=$('axis').value;
@@ -381,19 +391,19 @@ const timeline=(()=>{
   const start=ax(frames[0],0),end=ax(frames.at(-1),frames.length-1);
   const summaries=[];
   c.font='16px sans-serif';c.textAlign='left';
-  for(const [field,title,top,color] of [['beta','PSD β',42,'#56b4e9'],['D','DBC D',215,'#e69f00']]){
+  for(const [field,title,top,color] of (metricSelect.value==='both'?[['beta','PSD β',42,'#56b4e9'],['D','DBC D',215,'#e69f00']]:[[metricSelect.value,metricLabels[metricSelect.value],42,'#56b4e9']])){
    const vals=frames.map(f=>f.included?f.result?.[field]:null),valid=vals.filter(Number.isFinite);
    const stat=temporalSummary(vals.map(value=>({value})),'value');
    summaries.push(title+' 有効 '+stat.n+'枚　平均 '+fmt(stat.mean)+' SD '+fmt(stat.sd));
-   const lo=Math.min(...valid),hi=Math.max(...valid);
+   const lo=Math.min(...valid),hi=Math.max(...valid),height=metricSelect.value==='both'?125:280;
    c.fillStyle=color;c.fillText(title,90,top-15);
-   c.fillStyle='#40536b';c.fillRect(90,top,840,1);c.fillRect(90,top+125,840,1);
+   c.fillStyle='#40536b';c.fillRect(90,top,840,1);c.fillRect(90,top+height,840,1);
    if(!valid.length)continue;
-   c.fillStyle='#eee';c.fillText(fmt(hi),8,top+6);c.fillText(fmt(lo),8,top+130);
+   c.fillStyle='#eee';c.fillText(fmt(hi),8,top+6);c.fillText(fmt(lo),8,top+height+5);
    let previous=null;
    vals.forEach((v,i)=>{
     if(!Number.isFinite(v)){previous=null;return}
-    const x=90+840*(ax(frames[i],i)-start)/(end-start),y=top+(hi===lo?62.5:125*(hi-v)/(hi-lo));
+    const x=90+840*(ax(frames[i],i)-start)/(end-start),y=top+(hi===lo?height/2:height*(hi-v)/(hi-lo));
     if(previous){c.beginPath();c.moveTo(...previous);c.lineTo(x,y);c.strokeStyle=color;c.stroke()}
     c.fillStyle=color;c.beginPath();c.arc(x,y,4,0,Math.PI*2);c.fill();
     hits.push({x,y,i});previous=[x,y];
