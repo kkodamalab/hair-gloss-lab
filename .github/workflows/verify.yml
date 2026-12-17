@@ -12,4 +12,6 @@ jobs:
         with:
           node-version: '22'
       - run: node --check analysis.js && node --check analysis-modes.js && node --check app.js
+      - run: node --check light-ui.js && node tests/luminance.test.cjs
       - run: node tests/analysis-modes.test.cjs && node tests/common-psd-band.test.cjs && node tests/video-sampling.test.cjs
+      - run: node --check series.js && node --check archive.js && node tests/series.test.cjs && node validation/test.cjs
