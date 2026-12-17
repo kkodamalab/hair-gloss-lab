@@ -92,6 +92,161 @@ def run():
     ready()
 
 
+def check_grid():
+    load(p, url)
+    assert p.title() == 'Hair Gloss Lab v0.9.1'
+    p.fill('#videoPoints', '4')
+    p.click('#extract')
+    ready()
+    assert p.locator('#frames button').count() == 4
+    frame(1)
+    assert p.input_value('#editMethod') == 'grid'
+    assert p.is_checked('#gridVisible')
+    before = state()
+    original = ev('timeline.frames[0].frame.toDataURL()')
+
+    def mask():
+        return bytes(ev('Array.from(timeline.frames[0].hairMask.mask)'))
+
+    def cell(data, x, y, side, value):
+        result = bytearray(data)
+        for row in range(y, min(y+side, height)):
+            start = row*width+x
+            size = min(side, width-x)
+            result[start:start+size] = bytes([value])*size
+        return bytes(result)
+
+    start = mask()
+    p.select_option('#tool', 'add')
+    edit(16, 16)
+    assert mask() == cell(start, 0, 0, 64, 1)
+    assert state()[1:] == before[1:]
+    p.select_option('#tool', 'erase')
+    edit(16, 16)
+    assert mask() == start
+    p.select_option('#gridSize','32')
+    p.select_option('#tool', 'toggle')
+    # Jump across cells in one event, then backtrack over the same row.
+    surface = p.locator('#surface')
+    surface.scroll_into_view_if_needed()
+    box = surface.bounding_box()
+
+    def move(x, y):
+        p.mouse.move(box['x']+x*box['width']/width, box['y']+y*box['height']/height)
+
+    move(16, 48)
+    p.mouse.down()
+    move(80, 48)
+    move(16, 48)
+    p.mouse.up()
+    expected = start
+    for x in [0, 32, 64]:
+        expected = cell(expected, x, 32, 32, 1)
+    assert mask() == expected
+    p.click('#undo')
+    assert mask() == start
+    p.click('#redo')
+    assert mask() == expected
+    print('PASS grid add, erase, drag, revisits, single-stroke history and isolation')
+
+    display = ev('surface.toDataURL()')
+    p.uncheck('#gridVisible')
+    assert display != ev('surface.toDataURL()')
+    p.select_option('#gridSize','128')
+    assert mask() == expected
+    p.check('#gridVisible')
+    p.select_option('#gridSize','32')
+    p.select_option('#editMethod','brush')
+    assert mask() == expected
+    edit(40, 110)
+    mixed = mask()
+    assert mixed != expected
+    p.select_option('#editMethod','grid')
+    assert mask() == mixed
+    p.click('#undo')
+    assert mask() == expected
+    p.click('#undo')
+    assert mask() == start
+    p.click('#redo')
+    p.click('#redo')
+    assert mask() == mixed
+    for n in range(2, 5):
+        p.click('#next')
+        assert p.input_value('#gridSize') == '32' and p.input_value('#editMethod') == 'grid'
+        edit(16, 16)
+        assert ev(f'timeline.frames[{n-1}].manual')
+        p.click('#undo')
+        assert state()[n-1] == before[n-1]
+        p.click('#redo')
+    p.click('#prev')
+    p.click('#backList')
+    frame(1)
+    assert mask() == mixed
+    print('PASS four frames, tools, grid visibility, navigation and independent undo/redo')
+
+    for zoom, x in [('in', 0), ('out', 32)]:
+        p.click('#fit')
+        p.click('#'+zoom)
+        edit(x+16, 16)
+        mixed = cell(mixed, x, 0, 32, 1)
+        assert mask() == mixed
+    p.click('#fit')
+    run()
+    assert mask() == mixed and ev('timeline.frames[0].frame.toDataURL()') == original
+    values = ev('timeline.frames[0].result')
+    assert values['status'] == 'ok' and values['maskArea'] == sum(mixed)
+    row = next(csv.DictReader(io.StringIO(download('#videoCSV').read_text('utf-8-sig'))))
+    assert row['app_version'] == '0.9.1' and int(row['final_mask_area_px']) == sum(mixed)
+    assert float(row['beta']) == values['beta'] and float(row['D']) == values['D']
+    binary = Image.open(download('[data-png=mask]')).convert('L')
+    assert binary.tobytes() == bytes(255*x for x in mixed)
+    with Image.open(download('[data-png=original]')) as source:
+        black = Image.new('RGB', source.size)
+        roi = Image.composite(source.convert('RGB'), black, binary)
+        assert Image.open(download('[data-png=roi]')).convert('RGB').tobytes() == roi.tobytes()
+    print('PASS zoom, final mask, analysis, CSV, binary PNG, ROI PNG', sum(mixed), values['beta'], values['D'])
+
+    if os.getenv('V09_URL'):
+        old = browser.new_page()
+        old.on('dialog',lambda d:d.accept())
+        load(old, os.environ['V09_URL'])
+        assert old.title() == 'Hair Gloss Lab v0.9'
+        old.fill('#videoPoints', '4')
+        old.click('#extract')
+        old.wait_for_function('timeline.frames.length===4')
+        assert old.evaluate('timeline.frames[0].frame.toDataURL()') == original
+        old.evaluate('m=>timeline.frames[0].hairMask.mask.set(m)', list(mixed))
+        old.click('#videoRun')
+        old.wait_for_function('!!timeline.frames[3].result')
+        assert old.evaluate('timeline.frames[0].result') == values
+        with old.expect_download() as legacy:
+            old.click('#projectSave')
+        legacy_file = folder/'legacy.zip'
+        legacy.value.save_as(legacy_file)
+        old.close()
+        print('PASS exact v0.9.0 result comparison')
+    saved = state()
+    project = download('#projectSave')
+    p.reload()
+    p.set_input_files('#projectFile', project)
+    ready()
+    compare(saved)
+    frame(1)
+    assert p.input_value('#gridSize') == '32'
+    p.select_option('#gridSize','64')
+    p.select_option('#editMethod','brush')
+    p.select_option('#editMethod','grid')
+    compare(saved)
+    edit(16, 16)
+    assert ev('timeline.frames[0].stale && !timeline.frames[0].result && !!timeline.frames[1].result')
+    print('PASS mixed project and analysis invalidation')
+    if os.getenv('V09_URL'):
+        p.set_input_files('#projectFile',legacy_file)
+        ready()
+        assert mask() == mixed and ev('timeline.frames[0].result') == values
+        print('PASS v0.9.0 project import')
+
+
 def check():
     load(p, url)
     assert 'v0.9' in p.title()
@@ -122,6 +277,7 @@ def check():
         p.click('#extract')
         ready()
     frame(10)
+    p.select_option('#editMethod','brush')
     mask = lambda: ev("timeline.frames.slice(8,11).map(f=>Array.from(packMask(f.hairMask.mask)).join(','))")
     before = mask()
     edit(40, 80)
@@ -218,7 +374,14 @@ def check():
         p.select_option('#analysisMode',m)
         p.click('#run')
         assert ev('Number.isFinite(scenes[0].result.psd.value)&&Number.isFinite(scenes[0].result.dbc.value)')
-    print('PASS 14 scene upload and three modes')
+    panel = p.locator('#scenes .panel').first
+    panel.get_by_text('マスク編集').check()
+    scene_canvas = panel.locator('canvas').first
+    area = ev('scenes[0].metrics.hair_area_px2')
+    for expected in [area+64*64, area]:
+        scene_canvas.click(position={'x':20,'y':20})
+        assert ev('scenes[0].metrics.hair_area_px2') == expected
+    print('PASS 14 scene upload, three modes and original grid toggle')
 
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
@@ -231,6 +394,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     p.on('dialog',lambda d:d.accept())
     p.set_default_timeout(15000)
     ev = p.evaluate
+    if not hd:
+        check_grid()
     check()
     assert not errors,errors
     browser.close()

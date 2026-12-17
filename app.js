@@ -52,15 +52,36 @@ function maskBrush(s,x,y,add,radius){
  if(!s.hairMask)return;const {mask,w,h}=s.hairMask,r=Math.max(2,radius),x0=Math.max(0,Math.floor(x-r)),x1=Math.min(w-1,Math.ceil(x+r)),y0=Math.max(0,Math.floor(y-r)),y1=Math.min(h-1,Math.ceil(y+r));
  for(let yy=y0;yy<=y1;yy++)for(let xx=x0;xx<=x1;xx++)if((xx-x)**2+(yy-y)**2<=r*r)mask[yy*w+xx]=add?1:0;
 }
+// Scene comparison uses complete patches. Video editing also covers cropped edge cells.
+function maskGridCell({mask,w,h},x,y,side,clip=false){
+ const gx=Math.floor(x/side)*side,gy=Math.floor(y/side)*side;
+ const right=Math.min(w,gx+side),bottom=Math.min(h,gy+side);
+ if(gx<0||gy<0||gx>=w||gy>=h||(!clip&&(gx+side>w||gy+side>h)))return;
+ let selected=0;
+ for(let yy=gy;yy<bottom;yy++)for(let xx=gx;xx<right;xx++)selected+=mask[yy*w+xx];
+ return {gx,gy,right,bottom,selected,area:(right-gx)*(bottom-gy)};
+}
+function fillMaskGridCell({mask,w},{gx,gy,right,bottom},value){
+ for(let yy=gy;yy<bottom;yy++)mask.fill(value,yy*w+gx,yy*w+right);
+}
 function toggleMaskGridCell(s,x,y,side){
  if(!s.hairMask)return;
- const {mask,w,h}=s.hairMask;
- const gx=Math.floor(x/side)*side,gy=Math.floor(y/side)*side;
- if(gx<0||gy<0||gx+side>w||gy+side>h)return;
- let on=0;
- for(let yy=gy;yy<gy+side;yy++)for(let xx=gx;xx<gx+side;xx++)on+=mask[yy*w+xx];
- const next=on<side*side/2?1:0;
- for(let yy=gy;yy<gy+side;yy++)mask.fill(next,yy*w+gx,yy*w+gx+side);
+ const cell=maskGridCell(s.hairMask,x,y,side);
+ if(cell)fillMaskGridCell(s.hairMask,cell,cell.selected<cell.area/2?1:0);
+}
+function drawMaskGrid(ctx,hairMask,side,clip=false){
+ const {w,h}=hairMask;
+ ctx.save();ctx.lineWidth=Math.max(1,ctx.canvas.width/800);
+ for(let y=0;y<h;y+=side)for(let x=0;x<w;x+=side){
+  const cell=maskGridCell(hairMask,x,y,side,clip);
+  if(!cell)continue;
+  const {selected,area,right,bottom}=cell;
+  if(selected===0){ctx.strokeStyle='rgba(255,110,110,.85)';ctx.setLineDash([5,3])}
+  else if(selected===area){ctx.strokeStyle='rgba(0,255,180,.9)';ctx.setLineDash([])}
+  else{ctx.strokeStyle='rgba(255,215,0,.95)';ctx.setLineDash([3,2])}
+  ctx.strokeRect(x+.5,y+.5,right-x-1,bottom-y-1);
+ }
+ ctx.restore();
 }
 function maskInteriorSquare(s,n){
  const {mask,w,h}=s.hairMask;
@@ -150,15 +171,7 @@ function draw(s,options={}){
  }
  }
  if(s.editMask&&s.maskEditMode==='grid'&&s.hairMask&&!options.export){
- const side=Number($('patchSize').value),{mask,w,h}=s.hairMask;
- ctx.save();ctx.lineWidth=Math.max(1,c.width/800);
- for(let y=0;y+side<=h;y+=side)for(let x=0;x+side<=w;x+=side){
- let selected=0;for(let yy=y;yy<y+side;yy++)for(let xx=x;xx<x+side;xx++)selected+=mask[yy*w+xx];
- if(selected===0){ctx.strokeStyle='rgba(255,110,110,.85)';ctx.setLineDash([5,3])}
- else if(selected===side*side){ctx.strokeStyle='rgba(0,255,180,.9)';ctx.setLineDash([])}
- else{ctx.strokeStyle='rgba(255,215,0,.95)';ctx.setLineDash([3,2])}
- ctx.strokeRect(x+.5,y+.5,side-1,side-1);
- }ctx.restore();
+  drawMaskGrid(ctx,s.hairMask,+$('patchSize').value);
  }
  if(s.roi){let r=s.roi;ctx.strokeStyle='#00ffb3';ctx.lineWidth=Math.max(2,c.width/250);ctx.strokeRect(r.x,r.y,r.w,r.h)}
  if(s.editMask&&s.hairMask&&!options.export){ctx.save();ctx.fillStyle='rgba(5,12,25,.8)';ctx.fillRect(6,6,Math.min(c.width-12,345),31);ctx.fillStyle='#fff';ctx.font='bold 14px sans-serif';ctx.fillText(s.maskEditMode==='grid'?'クリックでマスをON/OFF（緑／赤）':'緑＝選択済み ／ 赤＝未選択（ブラシ編集）',13,27);ctx.restore()}
@@ -249,5 +262,5 @@ for(let kind of ['summary','psd','dbc'])button(kind+' CSV',()=>{let rows=[[...ba
  }
  if(kind==='summary')rows.push([...metadata(s,i),r.psd.value,r.psd.fit.r2,r.dbc.value,r.dbc.fit.r2,...values]);else for(let [x,y] of r[kind].points)rows.push([...metadata(s,i),kind==='psd'?10**x:Math.round(r.resolution/10**x),kind==='psd'?10**y:Math.round(10**y),x>=Math.min(...r[kind].fitRange)-1e-12&&x<=Math.max(...r[kind].fitRange)+1e-12,...values])});save(kind+'.csv',csv(rows),'text/csv;charset=utf-8')},$('exports'));
 button('パッチ別 CSV',()=>{const rows=[['scene','name','patch_id','x','y','width','height','beta','psd_r2','D','dbc_r2',...hairColumns]];scenes.slice(0,count).forEach((s,i)=>s.result?.patches?.forEach((z,j)=>rows.push([String.fromCharCode(65+i),s.name,j+1,z.roi.x,z.roi.y,z.roi.w,z.roi.h,z.psd.value,z.psd.fit.r2,z.dbc.value,z.dbc.fit.r2,...Object.values(s.metrics)])));save('patches.csv',csv(rows),'text/csv;charset=utf-8')},$('exports'));
-button('設定・結果JSON',()=>save('analysis.json',JSON.stringify({version:'0.9',parameters:{luminance:'round(0.2126R+0.7152G+0.0722B)/255; encoded RGB, no linearization',window:'separable symmetric Hann',meanRemoval:'before window',fft:'unnormalized',radialBins:'floor(radius), 2 <= radius < N/2',psdFit:'4/N <= f <= 0.25',dbc:'s=2..N/4 dyadic; height=s/N; floor(max/height)-floor(min/height)+1',resize:'single ROI and exploratory mask only; patch analysis native N=patchSize'},scenes:scenes.slice(0,count).map((s,i)=>({id:String.fromCharCode(65+i),name:s.name,grayscaleDisplay:s.gray,...s.result}))},null,2),'application/json'),$('exports'));
+button('設定・結果JSON',()=>save('analysis.json',JSON.stringify({version:'0.9.1',parameters:{luminance:'round(0.2126R+0.7152G+0.0722B)/255; encoded RGB, no linearization',window:'separable symmetric Hann',meanRemoval:'before window',fft:'unnormalized',radialBins:'floor(radius), 2 <= radius < N/2',psdFit:'4/N <= f <= 0.25',dbc:'s=2..N/4 dyadic; height=s/N; floor(max/height)-floor(min/height)+1',resize:'single ROI and exploratory mask only; patch analysis native N=patchSize'},scenes:scenes.slice(0,count).map((s,i)=>({id:String.fromCharCode(65+i),name:s.name,grayscaleDisplay:s.gray,...s.result}))},null,2),'application/json'),$('exports'));
 button('ヒートマップPNG（全シーン）',()=>{const active=scenes.slice(0,count).filter(s=>s.frame&&s.result?.patches?.length);if(!active.length)return message('先にパッチ解析を実行してください');const metric=$('heatMetric').value==='D'?'D':'beta';for(const [i,s] of scenes.slice(0,count).entries()){if(!active.includes(s))continue;draw(s,{export:true});const out=canvas(s.display.width,s.display.height+s.legendCanvas.height),ctx=out.getContext('2d');ctx.fillStyle='#0b1a2d';ctx.fillRect(0,0,out.width,out.height);ctx.drawImage(s.display,0,0);ctx.drawImage(s.legendCanvas,0,s.display.height,Math.min(out.width,s.legendCanvas.width),s.legendCanvas.height);saveCanvas(out,String.fromCharCode(65+i)+'_heatmap_'+metric+'.png');draw(s)}},$('exports'));button('全ROI PNG',()=>scenes.slice(0,count).forEach((s,i)=>s.roiCanvas&&saveCanvas(s.roiCanvas,String.fromCharCode(65+i)+'_roi.png')),$('exports'));button('比較グラフ PNG',()=>['psd','dbc','metrics'].forEach(id=>saveCanvas($(id),id+'.png')),$('exports'));setupLight();render();renderResults();
