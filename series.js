@@ -1,7 +1,24 @@
 'use strict';
 const timeline=(()=>{
- const version='0.9',surface=$('surface'),editor=$('editor'),viewport=$('viewport');
+ const version='0.9.1',surface=$('surface'),editor=$('editor'),viewport=$('viewport');
  const controls=['seriesMode','resolution','patchSize','patchOverlap','maskHeight','lightOn','highP','lowP','highCustom','lowCustom','lightRange','fixed'];
+ const editControls=['editMethod','gridSize','gridVisible','tool','radius'];
+ const gridMode=()=>$('editMethod').value==='grid';
+ function showTools(){
+  const grid=gridMode(),tool=$('tool');
+  $('gridControls').hidden=!grid;
+  $('brushControls').hidden=grid;
+  const toggle=tool.querySelector('[value=toggle]');
+  toggle.hidden=toggle.disabled=!grid;
+  if(!grid&&tool.value==='toggle')tool.value='add';
+  tool.querySelector('[value=add]').textContent=grid?'追加':'追加ブラシ';
+  tool.querySelector('[value=erase]').textContent=grid?'削除':'削除ブラシ';
+ }
+ showTools();
+ $('editMethod').onchange=()=>{
+  $('tool').value=gridMode()?'toggle':'add';
+  showTools();paint();
+ };
  let frames=[],project=null,index=0,zoom=1,busy=false,drag=null;
  const active=()=>frames[index],mode=()=>$('seriesMode').value;
  const note=text=>$('seriesMessage').textContent=text;
@@ -11,7 +28,7 @@ const timeline=(()=>{
  const options=()=>({start:+$('videoStart').value,end:+$('videoEnd').value,points:+$('videoPoints').value,
   step:+$('videoStep').value,mode:$('videoSamplingMode').value});
  function settings(){
-  return Object.fromEntries(controls.map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]));
+  return Object.fromEntries([...controls,...editControls].map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]));
  }
  async function task(fn){
   if(busy||drag)return;
@@ -161,6 +178,9 @@ const timeline=(()=>{
   const f=active(),view=$('view').value;
   surface.style.width=zoom*100+'%';
   drawFrame(f,surface,view==='overlay'&&!$('visibleMask').checked?'color':view,+$('opacity').value/100);
+  if(gridMode()&&$('gridVisible').checked){
+   drawMaskGrid(surface.getContext('2d'),f.hairMask,+$('gridSize').value,true);
+  }
   $('coords').textContent='x='+f.roi.x+' y='+f.roi.y+' ｜ '+f.roi.w+' px';
   $('side').value=f.roi.w;
  }
@@ -216,7 +236,7 @@ const timeline=(()=>{
  });
  $('include').onchange=()=>{active().included=$('include').checked;markStale(active());update()};
  $('reason').oninput=()=>{active().reason=$('reason').value};
- for(const id of ['view','opacity','visibleMask','tool'])$(id).oninput=paint;
+ for(const id of ['view','opacity','visibleMask','tool','gridSize','gridVisible'])$(id).oninput=paint;
  for(const [id,factor] of [['in',1.4],['out',1/1.4],['fit',0]])on(id,()=>{
   zoom=factor?Math.max(.25,Math.min(8,zoom*factor)):1;paint();
  });
@@ -227,9 +247,33 @@ const timeline=(()=>{
   return {x:Math.max(0,Math.min(surface.width-1,Math.floor((e.clientX-r.left)*surface.width/r.width))),
    y:Math.max(0,Math.min(surface.height-1,Math.floor((e.clientY-r.top)*surface.height/r.height)))};
  }
+ // Walk the segment in source pixels, including cells skipped between pointer events.
+ function gridStroke(f,q){
+  const {side,last,visited}=drag,dx=q.x-last.x,dy=q.y-last.y;
+  const steps=Math.max(1,Math.abs(dx),Math.abs(dy));
+  let changed=false;
+  for(let i=1;i<=steps;i++){
+   const x=last.x+dx*i/steps,y=last.y+dy*i/steps;
+   const key=Math.floor(y/side)*f.frame.width+Math.floor(x/side);
+   if(visited.has(key))continue;
+   visited.add(key);
+   const cell=maskGridCell(f.hairMask,x,y,side,true);
+   // Decide toggle direction once. Fixed add/erase strokes are idempotent.
+   drag.value??=cell.selected<cell.area/2?1:0;
+   if(cell.selected===drag.value*cell.area)continue;
+   if(!drag.edited){
+    checkpoint(f);manual(f);plot();drag.edited=true;
+   }
+   fillMaskGridCell(f.hairMask,cell,drag.value);
+   changed=true;
+  }
+  drag.last=q;
+  if(changed)paint();
+ }
  function stroke(e){
   if(!drag||e.pointerId!==drag.id)return;
   const {tool,start,box,last}=drag,f=active(),q=point(e);
+  if(drag.visited)return gridStroke(f,q);
   if(tool==='pan'){
    viewport.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
    return;
@@ -252,7 +296,11 @@ const timeline=(()=>{
   if(tool==='resize'&&$('fixed').checked)tool='move';
   surface.setPointerCapture(e.pointerId);
   drag={id:e.pointerId,tool,start,last:start,box:f.roi,x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
-  if(tool!=='pan'){checkpoint(f);
+  if(gridMode()&&['toggle','add','erase'].includes(tool)){
+   drag.side=+$('gridSize').value;
+   drag.visited=new Set();
+   drag.value=tool==='toggle'?null:Number(tool==='add');
+  }else if(tool!=='pan'){checkpoint(f);
    if(tool==='move'||tool==='resize')f.boxEdited=true;
    manual(f);plot()}
   stroke(e);
@@ -435,7 +483,7 @@ const timeline=(()=>{
   const data=JSON.parse(await (await read('project.json')).text());
   const {width:w,height:h}=data.project,bytes=Math.ceil(w*h/8),list=[];
   const invalid=()=>{throw Error('プロジェクトの形式・サイズ・バージョンを確認してください')};
-  if(data.version!==version||!Array.isArray(data.frames)||data.frames.length<2||data.frames.length>120||
+  if(![version,'0.9'].includes(data.version)||!Array.isArray(data.frames)||data.frames.length<2||data.frames.length>120||
      !(w>0&&h>0&&Number.isSafeInteger(w*h)))invalid();
   for(const [i,item] of data.frames.entries()){
    note('読込中 '+(i+1)+' / '+data.frames.length);
@@ -459,9 +507,13 @@ const timeline=(()=>{
    if(f.stale||!f.included)f.result=null;
    list.push(f);
   }
-  for(const id of controls){
-   const el=$(id);el[el.type==='checkbox'?'checked':'value']=data.settings[id];
+  for(const id of [...controls,...editControls]){
+   if(!(id in data.settings))continue;
+   const el=$(id);
+   if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===data.settings[id]))continue;
+   el[el.type==='checkbox'?'checked':'value']=data.settings[id];
   }
+  showTools();
   for(const id of ['high','low'])$(id+'Custom').hidden=!!$(id+'P').value;
   $('lightThreshold').value=$('lightRange').value;
   $('maskHeightValue').textContent=$('maskHeight').value+'%';
